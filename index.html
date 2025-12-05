@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Translator Super PoC</title>
+<link rel="manifest" href="manifest.json" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Translator Super PoC</h1>
+    <div class="controls">
+      <select id="sourceLang"><option value="auto">自動検出</option><option value="en">英語</option><option value="ja">日本語</option></select>
+      <select id="targetLang"><option value="ja">日本語</option><option value="en">英語</option><option value="zh">中国語</option></select>
+      <label><input type="checkbox" id="useTransformers" checked> オフライン翻訳</label>
+      <label><input type="checkbox" id="useOnlineFallback" checked> オンラインフォールバック</label>
+      <button id="clearBtn">クリア</button>
+    </div>
+  </header>
+
+  <main>
+    <aside class="left">
+      <div class="dropzone" id="dropzone">PDF/画像をドラッグ＆ドロップ、または選択</div>
+      <input id="fileInput" type="file" multiple accept="image/*,application/pdf" />
+      <div id="fileList" class="file-list"></div>
+      <div class="settings"><small id="modelStatus">モデル状態: 未初期化</small></div>
+    </aside>
+
+    <section class="center">
+      <div id="chat" class="chat"></div>
+      <div class="composer">
+        <textarea id="prompt" placeholder="翻訳指示（例: 英語→日本語）"></textarea>
+        <button id="translateBtn">翻訳</button>
+      </div>
+    </section>
+
+    <aside class="right">
+      <div class="pdf-preview" id="pdfPreview">
+        <canvas id="pdfCanvas"></canvas>
+        <div class="pdf-controls">
+          <button id="prevPage">◀</button>
+          <span id="pageInfo">- / -</span>
+          <button id="nextPage">▶</button>
+        </div>
+      </div>
+      <div class="camera-block">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="cameraCanvas" style="display:none"></canvas>
+        <div id="liveText"></div>
+        <button id="toggleCamera">カメラ翻訳</button>
+      </div>
+    </aside>
+  </main>
+
+  <footer>Translator Super PoC — OpenCV.js preprocessing / Tesseract.js OCR / pdf.js / transformers.js</footer>
+</div>
+
+<!-- Libraries -->
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@2.1.5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.8.162/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xenova/transformers/dist/transformers.min.js"></script>
+<script async src="https://docs.opencv.org/4.x/opencv.js"></script>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+:root{--bg:#0f1720;--card:#0b1220;--muted:#9aa4b2;--accent:#00b4d8}
+*{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","Segoe UI",Roboto,Arial;}
+body{margin:0;background:#071021;color:#e6eef6}
+#app{max-width:1400px;margin:16px auto;padding:12px}
+header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px}
+.controls select, .controls button, .controls input{margin-left:8px;padding:6px;border-radius:8px;border:0}
+main{display:flex;gap:12px}
+.left{width:320px;background:rgba(255,255,255,0.03);padding:12px;border-radius:10px}
+.center{flex:1;display:flex;flex-direction:column;gap:8px}
+.right{width:360px;background:rgba(255,255,255,0.03);padding:12px;border-radius:10px}
+.dropzone{border:2px dashed rgba(255,255,255,0.06);padding:18px;text-align:center;border-radius:8px;cursor:pointer}
+.file-list{margin-top:8px;max-height:260px;overflow:auto}
+.chat{flex:1;background:rgba(255,255,255,0.02);padding:12px;border-radius:8px;overflow:auto}
+.message{margin-bottom:12px;padding:10px;border-radius:10px;background:linear-gradient(90deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01))}
+.message .meta{font-size:12px;color:var(--muted);margin-bottom:6px}
+.composer{display:flex;gap:8px}
+.composer textarea{flex:1;min-height:64px;border-radius:8px;padding:10px;border:0;background:rgba(255,255,255,0.02);color:inherit}
+.pdf-preview{background:#fff;padding:8px;border-radius:8px;color:#000}
+.pdf-controls{display:flex;justify-content:center;align-items:center;gap:8px;margin-top:8px}
+#video{width:100%;height:200px;background:#000;border-radius:8px}
+#liveText{color:var(--accent);min-height:40px;margin-top:6px}
+footer{text-align:center;padding:8px;color:var(--muted);margin-top:12px}
+@media (max-width:1000px){main{flex-direction:column}.left,.right{width:100%}}
