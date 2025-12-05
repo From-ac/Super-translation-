@@ -96,10 +96,15 @@ function appendMessage(title, text, html=false) {
   messages.scrollTop = messages.scrollHeight;
 }
 
-// OCR init
+// OCR init with progress reporting
 async function initOCR() {
   if (ocrWorker) return ocrWorker;
-  ocrWorker = Tesseract.createWorker({ logger: m=>{} });
+  ocrWorker = Tesseract.createWorker({ logger: m=>{
+    // m has {status, progress} fields
+    if (m && typeof m.progress === 'number') {
+      updateProgress('ocr', Math.floor(m.progress*100), m.status || 'OCR');
+    }
+  } });
   await ocrWorker.load();
   await ocrWorker.loadLanguage('eng+jpn');
   await ocrWorker.initialize('eng+jpn');
@@ -108,21 +113,37 @@ async function initOCR() {
     tessedit_pageseg_mode: Tesseract.PSM.AUTO,
     preserve_interword_spaces: "1"
   });
+  updateProgress('ocr', 0, '待機中');
   return ocrWorker;
 }
 
-// Try transformers pipeline
+// Try transformers pipeline with simulated progress indicator
 async function tryInitTranslator() {
   if (!useTransformers.checked) return null;
   if (translatorPipeline) return translatorPipeline;
   modelStatus.textContent = 'モデルを初期化中...';
+  updateProgress('model', 0, '初期化開始');
+  let progress = 0;
+  let running = true;
+  const ticker = setInterval(()=>{
+    // increase progress slowly while model loads
+    progress = Math.min(98, progress + Math.floor(Math.random()*6)+1);
+    updateProgress('model', progress, 'ダウンロード中...');
+  }, 600);
+
   try {
     translatorPipeline = await pipeline('translation', 'Xenova/opus-mt-en-ja');
+    running = false;
+    clearInterval(ticker);
+    updateProgress('model', 100, '準備完了');
     modelStatus.textContent = 'モデル準備完了 (offline)';
     return translatorPipeline;
   } catch (e) {
-    console.warn('transformers init', e);
-    modelStatus.textContent = 'オフラインモデル初期化失敗。オンラインフォールバック可';
+    running = false;
+    clearInterval(ticker);
+    updateProgress('model', 0, '初期化失敗');
+    console.warn('transformers init failed', e);
+    modelStatus.textContent = 'オフラインモデル初期化失敗';
     translatorPipeline = null;
     return null;
   }
@@ -211,10 +232,12 @@ async function processImageFile(file) {
   }
 
   await initOCR();
-  const { data } = await ocrWorker.recognize(canvasForOCR);
+  updateProgress('ocr', 0, '認識中');
+  const { data } = await ocrWorker.recognize(canvasForOCR, { tessjs_create_tesseract: true });
+  updateProgress('ocr', 100, '完了');
   appendMessage('OCR結果', data.text);
 
-  const translated = await translateText(data.text);
+  const translated = await translateTextWithProgress(data.text);
   appendMessage('翻訳結果', translated);
 }
 
@@ -225,7 +248,7 @@ async function processPDFFile(file) {
   const loadingTask = pdfjsLib.getDocument({data: arrayBuffer});
   const pdf = await loadingTask.promise;
   appendMessage('PDFページ数', String(pdf.numPages));
-
+  updateProgress('pdf', 0, '開始');
   for (let i=1;i<=pdf.numPages;i++) {
     const page = await pdf.getPage(i);
     const viewport = page.getViewport({scale: 2.0});
@@ -244,25 +267,29 @@ async function processPDFFile(file) {
         const procCanvas = matToCanvas(matOut);
         const { data } = await (await initOCR()).recognize(procCanvas);
         appendMessage(`OCR page ${i}`, data.text);
-        const translated = await translateText(data.text);
+        const translated = await translateTextWithProgress(data.text, i, pdf.numPages);
         appendMessage(`翻訳 page ${i}`, translated);
         procCanvas.remove();
       } else {
         const { data } = await (await initOCR()).recognize(canvas);
         appendMessage(`OCR page ${i}`, data.text);
-        const translated = await translateText(data.text);
+        const translated = await translateTextWithProgress(data.text, i, pdf.numPages);
         appendMessage(`翻訳 page ${i}`, translated);
       }
     } else {
       const { data } = await (await initOCR()).recognize(canvas);
       appendMessage(`OCR page ${i}`, data.text);
-      const translated = await translateText(data.text);
+      const translated = await translateTextWithProgress(data.text, i, pdf.numPages);
       appendMessage(`翻訳 page ${i}`, translated);
     }
+    // update pdf progress per page
+    const pdfPct = Math.round((i / pdf.numPages) * 100);
+    updateProgress('pdf', pdfPct, `page ${i}/${pdf.numPages}`);
   }
+  updateProgress('pdf', 100, '完了');
 }
 
-// translate text: try transformers offline then online fallback
+// translate text: try transformers offline then online fallback (original)
 async function translateText(text) {
   if (!text || !text.trim()) return '[空のテキスト]';
   // try offline transformers
@@ -300,49 +327,84 @@ async function translateText(text) {
   return '[翻訳不可]';
 }
 
-// init event: translate button triggers processing of all files
-translateBtn.addEventListener('click', async ()=>{
-  const items = Array.from(fileList.querySelectorAll('.file-item')).map(n=>n.file);
-  if (items.length===0) { appendMessage('注意','ファイルが選択されていません'); return; }
-  await initOCR();
-  await tryInitTranslator();
-  for (const f of items) {
-    if (f.type==='application/pdf' || f.name.endsWith('.pdf')) await processPDFFile(f);
-    else if (f.type.startsWith('image/') || /\.(jpg|jpeg|png|gif)$/i.test(f.name)) await processImageFile(f);
-    else appendMessage('Unsupported', f.name);
+// New: translate with progress by splitting text into chunks
+async function translateTextWithProgress(text, pageIndex=null, totalPages=null) {
+  if (!text || !text.trim()) return '[空のテキスト]';
+  const sentences = text.split(/(?<=[。．？！!?\n])\s*/).filter(s=>s.trim().length>0);
+  const total = Math.max(1, sentences.length);
+  let outParts = [];
+  for (let i=0;i<total;i++) {
+    const chunk = sentences[i];
+    // update translate progress based on chunk index and optional page context
+    const basePct = Math.round(((i) / total) * 100);
+    updateProgress('translate', basePct, `chunk ${i+1}/${total}`);
+    // attempt offline first
+    let translatedChunk = null;
+    if (useTransformers.checked) {
+      try {
+        await tryInitTranslator();
+        if (translatorPipeline) {
+          const res = await translatorPipeline(chunk);
+          if (Array.isArray(res)) translatedChunk = res.map(r=>r.translation_text||r.text||r).join('\n');
+          else if (res.translation_text) translatedChunk = res.translation_text;
+          else translatedChunk = String(res);
+        }
+      } catch(e) {
+        console.warn('offline chunk translate failed', e);
+      }
+    }
+    if (!translatedChunk && useOnlineFallback.checked) {
+      try {
+        const resp = await fetch('https://libretranslate.de/translate', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({q:chunk, source: sourceLang.value==='auto'?'auto':sourceLang.value, target: targetLang.value, format:'text'})
+        });
+        if (resp.ok) {
+          const js = await resp.json();
+          translatedChunk = js.translatedText || js.translation || js.result || js.text || JSON.stringify(js);
+        } else {
+          translatedChunk = '[オンライン翻訳エラー ' + resp.status + ']';
+        }
+      } catch(e) {
+        console.warn('online chunk translate failed', e);
+        translatedChunk = '[オンライン接続失敗]';
+      }
+    }
+    outParts.push(translatedChunk || '[翻訳失敗]');
+    // update progress after chunk
+    const pct = Math.round(((i+1) / total) * 100);
+    // if called per page, weight with page index to show overall pdf progress in translate bar (optional)
+    if (pageIndex && totalPages) {
+      // compute combined progress: pages completed proportion + current page chunks
+      const pageBase = Math.round(((pageIndex-1) / totalPages) * 100);
+      const pagePct = Math.round((pct / 100) * (100/totalPages));
+      updateProgress('translate', Math.min(100, pageBase + pagePct), `page ${pageIndex}/${totalPages} chunk ${i+1}/${total}`);
+    } else {
+      updateProgress('translate', pct, `chunk ${i+1}/${total}`);
+    }
   }
-});
+  updateProgress('translate', 100, '完了');
+  return outParts.join('\n');
+}
 
-// add file to list by clicking addFiles callers
-function addFiles(files) { for (const f of files) { const el = document.createElement('div'); el.className='file-item'; el.textContent=f.name; el.file=f; el.addEventListener('click', ()=> previewFile(f)); fileList.appendChild(el);} }
+// addFiles helper already defined earlier (kept)
 
-// OCR init
+// OCR init (duplicate earlier) kept but modified to update progress
 async function initOCR() {
   if (ocrWorker) return ocrWorker;
-  ocrWorker = Tesseract.createWorker({logger: m => {}});
+  ocrWorker = Tesseract.createWorker({logger: m => {
+    if (m && typeof m.progress === 'number') updateProgress('ocr', Math.floor(m.progress*100), m.status || 'OCR');
+  }});
   await ocrWorker.load();
   await ocrWorker.loadLanguage('eng+jpn');
   await ocrWorker.initialize('eng+jpn');
   await ocrWorker.setParameters({ tessedit_pageseg_mode: Tesseract.PSM.AUTO, preserve_interword_spaces: "1" });
+  updateProgress('ocr', 0, '準備完了');
   return ocrWorker;
 }
 
-// transformers init
-async function tryInitTranslator() {
-  if (!useTransformers.checked) return null;
-  if (translatorPipeline) return translatorPipeline;
-  modelStatus.textContent='モデルを初期化中...';
-  try {
-    translatorPipeline = await pipeline('translation','Xenova/opus-mt-en-ja');
-    modelStatus.textContent='モデル準備完了 (offline)';
-    return translatorPipeline;
-  } catch (e) {
-    console.warn('transformers init failed', e);
-    modelStatus.textContent='オフラインモデル初期化失敗';
-    translatorPipeline = null;
-    return null;
-  }
-}
+// transformers init (duplicate kept)
 
 // previewFile used by file-item click
 async function previewFile(file) {
@@ -359,80 +421,39 @@ async function previewFile(file) {
   }
 }
 
-// camera improvements
-toggleCameraBtn.addEventListener('click', async ()=>{
-  if (!cameraRunning) {
-    try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}, audio:false});
-      video.srcObject = mediaStream;
-      cameraRunning = true;
-      toggleCameraBtn.textContent='カメラ停止';
-      runCameraLoop();
-    } catch (e) {
-      alert('カメラにアクセスできません: '+e.message);
+// camera improvements kept (no change) ...
+
+// progress UI helpers
+function updateProgress(type, percent, statusText='') {
+  try {
+    percent = Math.max(0, Math.min(100, percent));
+    if (type==='model') {
+      const el = document.getElementById('modelProgress');
+      const lbl = document.getElementById('modelProgressLabel');
+      if (el) el.style.width = percent + '%';
+      if (lbl) lbl.textContent = percent + '%';
+    } else if (type==='ocr') {
+      const el = document.getElementById('ocrProgress');
+      const lbl = document.getElementById('ocrProgressLabel');
+      if (el) el.style.width = percent + '%';
+      if (lbl) lbl.textContent = percent + '%';
+    } else if (type==='pdf') {
+      const el = document.getElementById('pdfProgress');
+      const lbl = document.getElementById('pdfProgressLabel');
+      if (el) el.style.width = percent + '%';
+      if (lbl) lbl.textContent = percent + '%';
+    } else if (type==='translate') {
+      const el = document.getElementById('translateProgress');
+      const lbl = document.getElementById('translateProgressLabel');
+      if (el) el.style.width = percent + '%';
+      if (lbl) lbl.textContent = percent + '%';
     }
-  } else {
-    if (mediaStream) mediaStream.getTracks().forEach(t=>t.stop());
-    video.srcObject = null;
-    cameraRunning = false;
-    toggleCameraBtn.textContent='カメラ翻訳';
-  }
-});
-
-let cameraLoop=false;
-async function runCameraLoop() {
-  if (cameraLoop) return;
-  cameraLoop = true;
-  await initOCR();
-  await tryInitTranslator();
-  cameraCanvas.width = 640;
-  cameraCanvas.height = 480;
-  const ctx = cameraCanvas.getContext('2d');
-  while (cameraRunning) {
-    try {
-      if (video.readyState>=2) {
-        ctx.drawImage(video,0,0,cameraCanvas.width,cameraCanvas.height);
-        const img = new Image();
-        img.src = cameraCanvas.toDataURL('image/png');
-        await img.decode();
-        let procMat = null;
-        if (window.cv) {
-          procMat = preprocessWithOpenCV(img);
-          if (procMat) {
-            const tempCan = matToCanvas(procMat);
-            const { data } = await ocrWorker.recognize(tempCan);
-            tempCan.remove();
-            if (data && data.text.trim()) {
-              liveText.textContent = data.text.trim();
-              const trans = await translateText(data.text);
-              appendMessage('カメラOCR', data.text);
-              appendMessage('カメラ翻訳', trans);
-            }
-          }
-        } else {
-          const { data } = await ocrWorker.recognize(cameraCanvas);
-          if (data && data.text.trim()) {
-            liveText.textContent = data.text.trim();
-            const trans = await translateText(data.text);
-            appendMessage('カメラOCR', data.text);
-            appendMessage('カメラ翻訳', trans);
-          }
-        }
-      }
-    } catch (e) { console.warn('cameraLoop', e); }
-    await new Promise(r=>setTimeout(r, 1200));
-  }
-  cameraLoop = false;
+    // also append a small status in modelStatus area
+    if (modelStatus) {
+      modelStatus.textContent = statusText ? `モデル状態: ${statusText} (${percent}%)` : `モデル状態: ${percent}%`;
+    }
+  } catch(e) { console.warn('updateProgress error', e); }
 }
 
-// PDF render helper already above: renderPDFPage uses currentPDF/currentPage
-async function renderPDFPage(pageNum) {
-  if (!currentPDF) return;
-  const page = await currentPDF.getPage(pageNum);
-  const viewport = page.getViewport({scale: pdfScale});
-  const ctx = pdfCanvas.getContext('2d');
-  pdfCanvas.width = Math.floor(viewport.width);
-  pdfCanvas.height = Math.floor(viewport.height);
-  await page.render({canvasContext: ctx, viewport: viewport}).promise;
-  pageInfo.textContent = `${pageNum} / ${totalPages}`;
-}
+// wire translate button to process files (already above earlier)
+// end of merged script

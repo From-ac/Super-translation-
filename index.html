@@ -20,6 +20,14 @@
     </div>
   </header>
 
+  <div id="progressArea" class="progress-area" aria-live="polite">
+    <div class="progress-row"><div class="label">モデル読み込み</div><div class="bar"><div id="modelProgress" class="bar-fill" style="width:0%"></div></div><div id="modelProgressLabel" class="pct">0%</div></div>
+    <div class="progress-row"><div class="label">OCR</div><div class="bar"><div id="ocrProgress" class="bar-fill" style="width:0%"></div></div><div id="ocrProgressLabel" class="pct">0%</div></div>
+    <div class="progress-row"><div class="label">PDF処理</div><div class="bar"><div id="pdfProgress" class="bar-fill" style="width:0%"></div></div><div id="pdfProgressLabel" class="pct">0%</div></div>
+    <div class="progress-row"><div class="label">翻訳</div><div class="bar"><div id="translateProgress" class="bar-fill" style="width:0%"></div></div><div id="translateProgressLabel" class="pct">0%</div></div>
+  </div>
+
+
   <main>
     <aside class="left">
       <div class="dropzone" id="dropzone">PDF/画像をドラッグ＆ドロップ、または選択</div>
